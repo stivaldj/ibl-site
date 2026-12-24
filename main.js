@@ -155,6 +155,56 @@ function initAttribution() {
   }
 }
 
+// ─── Contato no IBL OS (app.iblmaquinas.com.br/api/contato-site) ─────────
+// Desligado enquanto VITE_OS_CONTACT_URL estiver vazio: nada muda no formulário.
+// Ligado, o formulário pede UF e cidade (o OS escolhe o vendedor por elas) e manda uma
+// cópia ao OS. O WhatsApp e o envio atual continuam iguais, e uma falha não os atrapalha.
+const OS_CONTACT_URL = import.meta.env.VITE_OS_CONTACT_URL || ''
+const BRAZIL_STATES = 'AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO'.split(' ')
+
+function ensureOsContactFields(form) {
+  if (!OS_CONTACT_URL || !(form instanceof HTMLFormElement) || form.querySelector('[name="uf"]')) return
+  const before = form.querySelector('[name="consentimento"]')?.closest('label')
+  if (!before) return
+  const label = 'block text-xs font-mono uppercase tracking-widest text-gray-400 mb-2'
+  const row = document.createElement('div')
+  row.className = 'grid grid-cols-3 gap-3'
+  row.innerHTML = `
+    <label><span class="${label}">UF</span><select name="uf" required class="input-field">
+      <option value="">UF</option>${BRAZIL_STATES.map((uf) => `<option>${uf}</option>`).join('')}
+    </select></label>
+    <label class="col-span-2"><span class="${label}">Cidade</span><input name="cidade" required maxlength="120" autocomplete="address-level2" class="input-field" placeholder="Sua cidade"></label>`
+  before.before(row)
+}
+
+function sendContactToOs(form, wants, message) {
+  if (!OS_CONTACT_URL) return
+  const value = (name) => form.querySelector(`[name="${name}"]`)?.value?.trim() || ''
+  const attribution = getAttribution()
+  try {
+    fetch(OS_CONTACT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify({
+        id: crypto.randomUUID(),
+        assunto: 'maquina',
+        nome: value('nome'),
+        telefone: value('telefone'),
+        uf: value('uf'),
+        cidade: value('cidade'),
+        procura: wants,
+        mensagem: message,
+        codigo: attribution.utm_campaign || '',
+        pagina: window.location.pathname,
+        site: readLeadHoneypot()
+      })
+    }).catch(() => {})
+  } catch {
+    // navegador antigo: o contato segue pelo WhatsApp
+  }
+}
+
 function getAttribution() {
   try {
     const raw = window.localStorage.getItem(ATTRIBUTION_STORAGE_KEY)
@@ -646,6 +696,7 @@ function setupLeadForm() {
   if (!form) return
 
   ensureLeadHoneypot(form)
+  ensureOsContactFields(form)
   const feedback = document.getElementById('lead-feedback')
   const nome = form.querySelector('[name="nome"]')
   const telefone = form.querySelector('[name="telefone"]')
@@ -691,6 +742,8 @@ function setupLeadForm() {
       telefone: payload.telefone,
       interesse: payload.interesse
     })
+
+    sendContactToOs(form, payload.interesse, '')
 
     const submitResult = await submitLeadToWebhook({
       lead_channel: 'form_whatsapp',
@@ -1264,6 +1317,7 @@ function setupProductPageEnhancements() {
 
   const productForm = document.getElementById('product-lead-form')
   ensureLeadHoneypot(productForm)
+  ensureOsContactFields(productForm)
   const productFeedback = document.getElementById('product-lead-feedback')
   productForm?.addEventListener('submit', async (event) => {
     event.preventDefault()
@@ -1304,6 +1358,8 @@ function setupProductPageEnhancements() {
       modelo: String(payload.modelo || ''),
       categoria: String(payload.categoria || '')
     })
+
+    sendContactToOs(productForm, String(payload.modelo || ''), String(payload.uso || ''))
 
     const submitResult = await submitLeadToWebhook({
       lead_channel: 'product_form_whatsapp',
